@@ -2,6 +2,7 @@
 
 > 来源：用户 2026-12-26 提供的实车分析截图，已按原文提取整理。本文只做资料归档，未在本项目内实车验证。
 > 截图展示的是「1. 核心」部分；原文提到改动分两部分，第二部分截图未给出。
+> 版本提示：本文这组 `hasWebcamLocale` 偏移的车机版本未注明。r211 / 2026.2.11 的独立 15 点分析见 [remote-camera-p12-r211.md](remote-camera-p12-r211.md)；两组偏移不可混用。iOS App 门控另见 [ios-hermes-camera-patch.md](ios-hermes-camera-patch.md)。
 
 ## 一句话
 
