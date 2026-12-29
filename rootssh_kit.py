@@ -45,6 +45,7 @@ TUNNEL_PORT_ALT = 2201
 CAR_SSHD_PORT = 2222
 SSH_USER = "root"
 REV_USER = "rev"
+_tunnel_probe = {"error": ""}
 
 FIXIP_CONTENT_TYPE = "text/x-shellscript; charset=utf-8"
 
@@ -122,11 +123,47 @@ def _keygen_exe() -> str:
     raise KitError("未找到 ssh-keygen：请确认已安装 OpenSSH 客户端（macOS/Linux 自带；Windows 10/11 自带 OpenSSH 客户端）")
 
 
+_keypair_check_cache: dict[str, tuple[tuple[int, int, int, int], bool]] = {}
+
+
+def _pub_material(text: str) -> str:
+    """取 OpenSSH 公钥的算法和 base64 部分，忽略注释与空行。"""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) >= 2:
+            return " ".join(parts[:2])
+    return ""
+
+
+def _keypair_matches(priv: Path, pub: Path, keygen: str) -> bool:
+    """校验私钥是否和 .pub 配对；按文件 mtime/size 缓存结果，避免每次 SSH 都调用 ssh-keygen。"""
+    try:
+        ps, qs = priv.stat(), pub.stat()
+        sig = (ps.st_mtime_ns, ps.st_size, qs.st_mtime_ns, qs.st_size)
+    except OSError:
+        return False
+    cached = _keypair_check_cache.get(str(priv))
+    if cached and cached[0] == sig:
+        return cached[1]
+    try:
+        proc = subprocess.run([keygen, "-y", "-f", str(priv)], capture_output=True, text=True, timeout=15)
+        derived = _pub_material(proc.stdout) if proc.returncode == 0 else ""
+        ok = bool(derived) and derived == _pub_material(pub.read_text(encoding="utf-8"))
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        ok = False
+    _keypair_check_cache[str(priv)] = (sig, ok)
+    return ok
+
+
 def ensure_keys() -> dict:
     """确保三套密钥存在（首次运行时用 ssh-keygen 生成 ed25519 密钥）。"""
     paths = key_paths()
     specs = (("tesla", "tesla-usb-root-tesla"), ("rev", "tesla-usb-root-rev"), ("host_rev", "tesla-usb-root-host"))
     keygen = None
+    keygen_unavailable = False
     for name, comment in specs:
         priv = paths[name]
         pub = Path(str(priv) + ".pub")
@@ -135,7 +172,22 @@ def ensure_keys() -> dict:
                 os.chmod(priv, 0o600)
             except OSError:
                 pass
-            continue
+            # 文件存在不代表私钥和 .pub 匹配。部分用户迁移/中断生成后会留下
+            # 旧公钥，fixip.sh 会把这个旧公钥写进车机 authorized_keys，导致
+            # 隧道虽通但 root 登录被 Permission denied。这里校验并自动重建。
+            if not keygen_unavailable and keygen is None:
+                try:
+                    keygen = _keygen_exe()
+                except KitError:
+                    keygen_unavailable = True
+            if keygen_unavailable or not keygen or _keypair_matches(priv, pub, keygen):
+                continue
+            for stale in (priv, pub):
+                try:
+                    stale.unlink()
+                except OSError:
+                    pass
+            _keypair_check_cache.pop(str(priv), None)
         if keygen is None:
             keygen = _keygen_exe()
         # 只有公钥或只有私钥时先尝试修复
@@ -147,6 +199,7 @@ def ensure_keys() -> dict:
                     os.chmod(priv, 0o600)
                 except OSError:
                     pass
+                _keypair_check_cache.pop(str(priv), None)
                 continue
         for stale in (priv, pub):
             try:
@@ -164,6 +217,7 @@ def ensure_keys() -> dict:
             os.chmod(priv, 0o600)
         except OSError:
             pass
+        _keypair_check_cache.pop(str(priv), None)
     return paths
 
 
@@ -460,10 +514,13 @@ def trigger_command(ips) -> str:
     if not values:
         raise KitError("没有可用的电脑 IP：请先选择与车机同一 Wi-Fi 的网卡")
     token = fixip_token()
+    # 先下载到 .new，只有 curl/chmod/mv 都成功才替换并执行；下载失败不能
+    # 执行车机上残留的旧 fixip.sh（否则会写入旧 authorized_keys，造成密钥不匹配）。
     cmd = (
         "/bin/sh -c 'for H in %s; do "
-        "curl -fsS -m 3 -o /home/tesla/fixip.sh http://$H:%d/fixip.sh?t=%s && break; "
-        "done; chmod 755 /home/tesla/fixip.sh && sh /home/tesla/fixip.sh'"
+        "curl -fsS -m 3 -o /home/tesla/fixip.new http://$H:%d/fixip.sh?t=%s && "
+        "chmod 755 /home/tesla/fixip.new && mv /home/tesla/fixip.new /home/tesla/fixip.sh && "
+        "sh /home/tesla/fixip.sh && exit; done'"
     ) % (" ".join(values), http_port(), token)
     if len(cmd) > 474:
         raise KitError(f"触发命令长度 {len(cmd)} 字节，超过 474 字节上限")
@@ -1009,9 +1066,21 @@ def run_ssh(cmd: str, timeout: float = 25) -> dict:
 
 def tunnel_up() -> bool:
     if not tunnel_port_open():
+        _tunnel_probe["error"] = "127.0.0.1:2200 未监听（车机 revwatch 尚未建立反向隧道）"
         return False
     res = run_ssh("echo __OK__", timeout=6)
-    return res["rc"] == 0 and "__OK__" in res["stdout"]
+    if res["rc"] == 0 and "__OK__" in res["stdout"]:
+        _tunnel_probe["error"] = ""
+        return True
+    err = (res.get("stderr") or res.get("output") or "").strip()
+    if "permission denied" in err.lower() or "publickey" in err.lower():
+        _tunnel_probe["error"] = (
+            "隧道已通但车机拒绝 root 公钥（请重新制作 U 盘并插拔触发以更新 authorized_keys，"
+            "并确认 SSH 使用本程序当前目录的 id_tesla）"
+        )
+    else:
+        _tunnel_probe["error"] = err.splitlines()[-1][:300] if err else f"隧道探测失败（ssh rc={res['rc']}）"
+    return False
 
 
 def shq(value: str) -> str:
@@ -1160,7 +1229,7 @@ def status(include_nics: bool = True) -> dict:
         "car_sshd_port": CAR_SSHD_PORT,
         "http": svc["http"],
         "rev": svc["rev"],
-        "tunnel": {"up": tunnel, "port": TUNNEL_PORT},
+        "tunnel": {"up": tunnel, "port": TUNNEL_PORT, "error": _tunnel_probe.get("error", "")},
         "deps": deps_info(),
         "nics": nics,
         "nics_error": nics_error,

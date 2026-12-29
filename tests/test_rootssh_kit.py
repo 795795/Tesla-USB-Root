@@ -58,10 +58,14 @@ class TriggerAndFixipTests(RootSSHKitTestBase):
         self.assertIn("/bin/sh -c 'for H in 192.168.0.22;", cmd)
         self.assertIn("http://$H:8123/fixip.sh", cmd)
         self.assertIn("?t=" + rsk.fixip_token(), cmd)
+        self.assertIn("/home/tesla/fixip.new", cmd)
+        self.assertIn("mv /home/tesla/fixip.new /home/tesla/fixip.sh", cmd)
         self.assertIn("sh /home/tesla/fixip.sh", cmd)
+        self.assertNotIn("done; chmod", cmd)
         self.assertLessEqual(len(cmd.encode("utf-8")), 474)
         ok, err = core.validate_command(cmd)
         self.assertEqual(err, None, err)
+        self.assertEqual(subprocess.run(["sh", "-n", "-c", cmd]).returncode, 0)
         # 多 IP 去重并保留顺序
         multi = rsk.trigger_command(["192.168.0.22", "10.0.0.5", "192.168.0.22"])
         self.assertIn("for H in 192.168.0.22 10.0.0.5;", multi)
@@ -99,6 +103,29 @@ class TriggerAndFixipTests(RootSSHKitTestBase):
         self.assertNotEqual(before["rev"], after["rev"])
         self.assertEqual(before["tesla"], after["tesla"])
         self.assertEqual(before["host_rev"], after["host_rev"])
+
+    def test_ensure_keys_repairs_mismatched_public_key(self):
+        keys = rsk.ensure_keys()
+        tesla_priv = keys["tesla"]
+        tesla_pub = Path(str(tesla_priv) + ".pub")
+        rev_pub = Path(str(keys["rev"]) + ".pub")
+        rev_before = keys["rev"].read_bytes()
+        priv_before = tesla_priv.read_bytes()
+        old = tesla_pub.stat()
+        tesla_pub.write_text(rev_pub.read_text(encoding="utf-8"), encoding="utf-8")
+        os.utime(tesla_pub, ns=(old.st_atime_ns, old.st_mtime_ns + 1_000_000))
+        rsk.ensure_keys()
+        self.assertNotEqual(tesla_priv.read_bytes(), priv_before)
+        self.assertEqual(keys["rev"].read_bytes(), rev_before)
+        derived = subprocess.run(
+            ["ssh-keygen", "-y", "-f", str(tesla_priv)],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(derived.returncode, 0, derived.stderr)
+        self.assertEqual(
+            rsk._pub_material(derived.stdout),
+            rsk._pub_material(tesla_pub.read_text(encoding="utf-8")),
+        )
 
     def test_fixip_render_replaces_placeholders(self):
         info = rsk.render_fixip(["192.168.50.2", "10.0.0.5"], "AA:BB:CC:DD:EE:FF")
@@ -241,10 +268,19 @@ class StatusAndRevTests(RootSSHKitTestBase):
         self.assertFalse(st["http"]["up"])
         self.assertFalse(st["rev"]["up"])
         self.assertFalse(st["tunnel"]["up"])
+        self.assertIn("error", st["tunnel"])
         self.assertFalse(st["deps"]["asyncssh"])
         self.assertIn("ssh", st["ssh_command"])
         self.assertIn("root@127.0.0.1", st["ssh_command"])
         self.assertTrue(st["keys_ready"] is False)
+
+    def test_tunnel_up_records_probe_error(self):
+        try:
+            with mock.patch.object(rsk, "port_open", return_value=False):
+                self.assertFalse(rsk.tunnel_up())
+            self.assertIn("2200", rsk._tunnel_probe["error"])
+        finally:
+            rsk._tunnel_probe["error"] = ""
 
     def test_rev_start_reports_missing_dependency(self):
         with mock.patch.object(rsk, "_load_asyncssh", return_value=None):
