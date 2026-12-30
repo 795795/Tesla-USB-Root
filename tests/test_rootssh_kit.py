@@ -153,6 +153,32 @@ class TriggerAndFixipTests(RootSSHKitTestBase):
         self.assertIn('$5=="no-mac"', text2)
         self.assertEqual(info2["mac"], "")
 
+    def test_fixip_output_is_pure_lf_on_windows(self):
+        # 模拟 Windows 工作区的 CRLF 模板，以及 Windows 上 write_text() 自动
+        # 把 \n 翻译成 \r\n 的行为；渲染结果必须是纯 LF，否则车机 /bin/sh 无法解析。
+        with tempfile.TemporaryDirectory() as td:
+            template = Path(td) / "fixip.template.sh"
+            raw = rsk.FIXIP_TEMPLATE.read_text(encoding="utf-8").replace("\n", "\r\n")
+            template.write_bytes(raw.encode("utf-8"))
+            original_write_text = Path.write_text
+
+            def windows_write_text(path, data, *args, **kwargs):
+                return original_write_text(path, data.replace("\n", "\r\n"), *args, **kwargs)
+
+            with mock.patch.object(rsk, "FIXIP_TEMPLATE", template), \
+                 mock.patch.object(Path, "write_text", windows_write_text):
+                info = rsk.render_fixip(["192.168.50.2"], "AA:BB:CC:DD:EE:FF")
+            data = Path(info["path"]).read_bytes()
+        self.assertNotIn(b"\r", data)
+        self.assertNotIn(b"\r\n", data)
+        self.assertGreater(data.count(b"\n"), 50)
+        self.assertIn(b"#!/bin/sh\n", data)
+        self.assertIn(b"ssh-ed25519 AAAA", data)
+        self.assertEqual(subprocess.run(["sh", "-n", info["path"]]).returncode, 0)
+
+    def test_repository_fixip_template_is_lf(self):
+        self.assertNotIn(b"\r", rsk.FIXIP_TEMPLATE.read_bytes())
+
     def test_parse_payload_sector(self):
         empty = rsk.parse_payload_sector(bytes(512))
         self.assertTrue(empty["empty"])

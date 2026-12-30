@@ -11,7 +11,7 @@
 ## 下载（Releases）
 
 - **[Releases · 最新版本](https://github.com/Kaiser-DMr/Tesla-USB-Root/releases/latest)**
-- `Tesla-USB-Root-v1.0.4.zip`：唯一完整下载包，内含源码、界面、启动器、`car/`、`rootssh/`、`docs/`、`tests/`，以及 `bundles/` 下的 Tailscale 离线安装包和仅脚本包。解压后进入 `tesla-usb-root/`，双击 `启动 Tesla USB Root.command`（macOS）或 `启动 Tesla USB Root.bat`（Windows），或运行 `python3 app.py`。
+- `Tesla-USB-Root-v1.0.5.zip`：唯一完整下载包，内含源码、界面、启动器、`car/`、`rootssh/`、`docs/`、`tests/`，以及 `bundles/` 下的 Tailscale 离线安装包和仅脚本包。解压后进入 `tesla-usb-root/`，双击 `启动 Tesla USB Root.command`（macOS）或 `启动 Tesla USB Root.bat`（Windows），或运行 `python3 app.py`。
 - `SHA256SUMS.txt`：发布文件的 SHA-256 校验值，校验命令 `shasum -a 256 -c SHA256SUMS.txt`。
 - 也可以直接 `git clone` 本仓库或下载源码压缩包；本工具无第三方依赖（反向 SSH 的 `asyncssh` 可在界面一键安装到 `rootssh_runtime/pydeps`）。
 

@@ -194,7 +194,7 @@ def ensure_keys() -> dict:
         if priv.exists() and not pub.exists():
             proc = subprocess.run([keygen, "-y", "-f", str(priv)], capture_output=True, text=True, timeout=15)
             if proc.returncode == 0 and proc.stdout.strip():
-                pub.write_text(proc.stdout.strip() + "\n", encoding="utf-8")
+                pub.write_bytes((proc.stdout.strip() + "\n").encode("utf-8"))
                 try:
                     os.chmod(priv, 0o600)
                 except OSError:
@@ -537,7 +537,7 @@ def fixip_token() -> str:
     if len(value) < 16:
         value = secrets.token_urlsafe(16)
         try:
-            path.write_text(value + "\n", encoding="utf-8")
+            path.write_bytes((value + "\n").encode("utf-8"))
             try:
                 os.chmod(path, 0o600)
             except OSError:
@@ -569,6 +569,8 @@ def render_fixip(ips, mac: str = "") -> dict:
     rev_priv = keys["rev"].read_text(encoding="utf-8").strip()
     safe_mac = mac.lower() if re.match(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$", (mac or "").lower()) else "no-mac"
     text = FIXIP_TEMPLATE.read_text(encoding="utf-8")
+    # 模板在 Windows 上可能被 Git/编辑器保存成 CRLF；统一成 LF 后再注入。
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = text.replace("__TESLA_AUTH_PUBKEY__", tesla_pub)
     text = text.replace("__REV_PRIVATE_KEY__", rev_priv)
     text = text.replace("__PC_MAC__", safe_mac)
@@ -576,8 +578,12 @@ def render_fixip(ips, mac: str = "") -> dict:
     text = text.replace("__REV_PORT__", str(rev_port()))
     if re.search(r"__[A-Z_]+__", text):
         raise KitError("fixip.sh 模板中仍有未替换的占位符")
+    # 车机是 Linux /bin/sh；必须直接写 LF 字节，不能用默认 newline=None 的
+    # Path.write_text()，否则 Windows 会把每个 \n 翻译成 \r\n，车机脚本无法解析。
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    data = text.encode("utf-8")
     dst = runtime_dir() / "fixip.sh"
-    dst.write_text(text, encoding="utf-8")
+    dst.write_bytes(data)
     try:
         os.chmod(dst, 0o755)
     except OSError:
@@ -586,7 +592,7 @@ def render_fixip(ips, mac: str = "") -> dict:
             "http_port": http_port(), "rev_port": rev_port(),
             "created_at": datetime.now().isoformat(timespec="seconds")}
     (runtime_dir() / "fixip_meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {"path": str(dst), "size": len(text.encode("utf-8")), **meta}
+    return {"path": str(dst), "size": len(data), **meta}
 
 
 def fixip_meta() -> dict:
