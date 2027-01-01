@@ -12,7 +12,6 @@ https://raw.githubusercontent.com/Kaiser-DMr/Tesla-USB-Root/main/surge/tesla_fla
 
 然后在 Surge 中启用该模块和 **MITM**（HTTPS 解密），并按 Surge 提示安装/信任证书。模块只对以下两个 Tesla API 主机生效：
 
-- `owner-api.teslamotors.com`
 - `owner-api.vn.cloud.tesla.cn`
 
 ## 作用
@@ -26,4 +25,4 @@ https://raw.githubusercontent.com/Kaiser-DMr/Tesla-USB-Root/main/surge/tesla_fla
 
 - 这是对 App 网络响应的客户端改写，不修改车机固件；仅用于自有账号与授权设备的安全研究。
 - 字段编号基于 `TeslaV4Unreal 4.64.1 (Hermes v96)`，Tesla App 更新后字段可能变化。
-- 模块中的 `script-path` 指向本仓库 `main` 分支的 `surge/tesla_flags.js`；修改脚本后重新推送即可，Surge 会按模块配置更新。
+- 模块中的 `script-path` 指向 `mymolasses/teslalab` 的 `docs/loon/tesla_flags.js`，`timeout=10`、`requires-body=true` 已转换为 Surge 的 `requires-body=1` / `timeout=10`；本仓库 `surge/tesla_flags.js` 保留为同内容副本，方便自行改成本地地址。

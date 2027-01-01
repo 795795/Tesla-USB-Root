@@ -5,7 +5,7 @@
 #!system=ios
 
 [Script]
-Tesla Flags = type=http-response,pattern=^https?:\/\/[^\/]+\/api\/1\/(users\/app_config|vehicles\/[^\/]+\/vehicle_data)(\?|$),requires-body=1,max-size=0,script-path=https://raw.githubusercontent.com/Kaiser-DMr/Tesla-USB-Root/main/surge/tesla_flags.js,script-update-interval=0
+TeslaAppFlags = type=http-response,pattern=^https://owner-api\.vn\.cloud\.tesla\.cn/api/1/(users/app_config|vehicles/[^/]+/vehicle_data),requires-body=1,max-size=0,timeout=10,script-path=https://raw.githubusercontent.com/mymolasses/teslalab/main/docs/loon/tesla_flags.js,script-update-interval=0
 
 [MITM]
-hostname = owner-api.teslamotors.com, owner-api.vn.cloud.tesla.cn
+hostname = owner-api.vn.cloud.tesla.cn
